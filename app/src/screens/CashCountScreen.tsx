@@ -2,72 +2,74 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { cashMovements, expectedCash, parseCash, recentCounts, saveCashCount } from '../cash'
+import type { CashCount } from '../db'
 import { useI18n } from '../i18n'
 import { startOfDay } from '../ledger'
 import { formatKsh } from '../money'
 import { useSession } from '../session'
-import { useToast } from '../toast'
 import { useTimeFormat } from '../useTimeFormat'
 
-/** Count the till at the end of the day and see whether it matches the ledger. */
+/**
+ * Check the cash: one question ("how much is in the drawer?") and one answer
+ * ("all correct", "short by…", "over by…").
+ *
+ * What should be there is shown first, worked out from the cash book: the cash left at the
+ * last check (or what the drawer started with today), plus cash sales and cash debt
+ * payments, minus cash expenses. Tapping Check saves the check straight away; checking again
+ * later simply adds a new one.
+ */
 export function CashCountScreen() {
   const { t } = useI18n()
-  const toast = useToast()
   const { dir, person, shops } = useSession()
   const { dateTime } = useTimeFormat()
   const [pickedShop, setShopId] = useState(shops[0]?.id ?? '')
   // The list of shops can arrive after the screen opens: never stay on "no shop".
   const shopId = shops.some((s) => s.id === pickedShop) ? pickedShop : (shops[0]?.id ?? '')
-  const [opening, setOpening] = useState<string | null>(null)
   const [counted, setCounted] = useState('')
-  const [note, setNote] = useState('')
-  const [compared, setCompared] = useState(false)
+  // Only for the very first check: cash the drawer started with. Hidden until asked for.
+  const [opening, setOpening] = useState('')
+  const [askOpening, setAskOpening] = useState(false)
+  const [result, setResult] = useState<CashCount | null>(null)
   const [bad, setBad] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const shopIds = shops.map((s) => s.id)
   const history = useLiveQuery(() => recentCounts(shopIds), [shopIds.join()])
-  // The cash left in the till at the last count is the starting point, and only cash moved
-  // since then is added to it. With no earlier count, the day starts from what is typed in.
-  const lastForShop = history?.find((c) => c.businessId === shopId)
-  const since = lastForShop?.at ?? startOfDay(Date.now())
-  const movements = useLiveQuery(() => cashMovements(shopId, since, Date.now()), [shopId, since, compared])
+  const last = history?.find((c) => c.businessId === shopId)
+  const since = last?.at ?? startOfDay(Date.now())
+  const movements = useLiveQuery(() => cashMovements(shopId, since, Date.now()), [shopId, since, result?.id])
 
   if (!person) return null
 
-  const openingText = opening ?? (lastForShop ? String(lastForShop.countedCents / 100) : '')
-  const openingCents = parseCash(openingText)
-  const countedCents = counted.trim() === '' ? null : parseCash(counted)
+  // After a check, the cash counted is the starting point for the next one.
+  const openingCents = last ? last.countedCents : (parseCash(opening) ?? 0)
+  const expected = movements ? expectedCash(openingCents, movements) : null
 
-  const compare = (e: FormEvent) => {
+  const check = async (e: FormEvent) => {
     e.preventDefault()
-    if (openingCents === null || countedCents === null) {
+    const countedCents = counted.trim() === '' ? null : parseCash(counted)
+    if (countedCents === null || expected === null || (!last && parseCash(opening) === null)) {
       setBad(true)
       return
     }
-    setCompared(true)
-  }
-
-  const expected = movements && openingCents !== null ? expectedCash(openingCents, movements) : null
-  const gap = expected !== null && countedCents !== null ? countedCents - expected : null
-
-  const save = async () => {
-    if (saving || !movements || openingCents === null || countedCents === null || expected === null) return
+    if (saving) return
     setSaving(true)
     try {
-      await saveCashCount({
+      await saveCashCount({ businessId: shopId, openingCents, expectedCents: expected, countedCents, byPersonId: person.id })
+      setResult({
+        id: 'shown',
         businessId: shopId,
+        day: startOfDay(Date.now()),
         openingCents,
         expectedCents: expected,
         countedCents,
-        note: note.trim() || undefined,
+        gapCents: countedCents - expected,
         byPersonId: person.id,
+        at: Date.now(),
       })
-      toast(t('entry.saved'))
-      setCompared(false)
       setCounted('')
-      setNote('')
-      setOpening(null)
+      setOpening('')
+      setAskOpening(false)
     } finally {
       setSaving(false)
     }
@@ -91,8 +93,7 @@ export function CashCountScreen() {
               aria-pressed={s.id === shopId}
               onClick={() => {
                 setShopId(s.id)
-                setCompared(false)
-                setOpening(null)
+                setResult(null)
               }}
             >
               {s.name}
@@ -101,91 +102,76 @@ export function CashCountScreen() {
         </div>
       )}
 
-      <form className="card" onSubmit={compare}>
-        <label className="field">
-          <span>{t('cash.opening')}</span>
-          <input
-            value={openingText}
-            onChange={(e) => {
-              setOpening(e.target.value)
-              setCompared(false)
-              setBad(false)
-            }}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0"
-          />
-        </label>
-        <label className="field">
-          <span>{t('cash.counted')}</span>
-          <input
-            className="amount-input"
-            value={counted}
-            onChange={(e) => {
-              setCounted(e.target.value)
-              setCompared(false)
-              setBad(false)
-            }}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0"
-          />
-          <small>{t('cash.hint')}</small>
-          <small>{lastForShop ? t('cash.sinceLast', { when: dateTime(lastForShop.at) }) : t('cash.sinceMorning')}</small>
-        </label>
-        {bad && (
-          <p className="field-error" role="alert">
-            {t('cash.bad')}
+      {result ? (
+        // The answer, big and plain.
+        <section className="card cash-result" role="status">
+          <p className={`cash-gap ${gapClass(result.gapCents)}`}>{gapWords(result.gapCents)}</p>
+          <p className="summary-text">
+            {t('cash.resultLine', { counted: formatKsh(result.countedCents), expected: formatKsh(result.expectedCents) })}
           </p>
-        )}
-        {!compared && (
-          <button type="submit" className="btn btn-primary">
-            {t('cash.compare')}
-          </button>
-        )}
-      </form>
-
-      {compared && movements && expected !== null && gap !== null && openingCents !== null && countedCents !== null && (
-        <section className="card card-gap">
-          <table className="compare cash-sum">
-            <tbody>
-              <tr>
-                <th scope="row">{t('cash.opening')}</th>
-                <td>{formatKsh(openingCents)}</td>
-              </tr>
-              <tr>
-                <th scope="row">+ {t('cash.sales')}</th>
-                <td>{formatKsh(movements.salesCents)}</td>
-              </tr>
-              <tr>
-                <th scope="row">+ {t('cash.payments')}</th>
-                <td>{formatKsh(movements.paymentsCents)}</td>
-              </tr>
-              <tr>
-                <th scope="row">− {t('cash.expenses')}</th>
-                <td>{formatKsh(movements.expensesCents)}</td>
-              </tr>
-              <tr className="cash-strong">
-                <th scope="row">{t('cash.expected')}</th>
-                <td>{formatKsh(expected)}</td>
-              </tr>
-              <tr className="cash-strong">
-                <th scope="row">{t('cash.countedShort')}</th>
-                <td>{formatKsh(countedCents)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p className={`cash-gap ${gapClass(gap)}`} role="status">
-            {gapWords(gap)}
-          </p>
-          <label className="field">
-            <span>{t('entry.note')}</span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} autoComplete="off" />
-          </label>
-          <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
-            {t('cash.save')}
+          <button type="button" className="btn btn-quiet" onClick={() => setResult(null)}>
+            {t('cash.again')}
           </button>
         </section>
+      ) : (
+        <form className="card" onSubmit={check}>
+          {/* Only the first check ever needs to know what the drawer started with. */}
+          {/* It opens by itself when more cash went out than came in: the drawer must have had some. */}
+          {!last &&
+            (askOpening || opening !== '' || (expected !== null && expected < 0) ? (
+              <label className="field">
+                <span>{t('cash.opening')}</span>
+                <input
+                  value={opening}
+                  onChange={(e) => {
+                    setOpening(e.target.value)
+                    setBad(false)
+                  }}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="0"
+                />
+              </label>
+            ) : (
+              <button type="button" className="link-quiet" onClick={() => setAskOpening(true)}>
+                {t('cash.addStart')}
+              </button>
+            ))}
+
+          {expected !== null && expected >= 0 && (
+            <div className="cash-expected">
+              <span className="total-label">{t('cash.expectedNow')}</span>
+              <span className="total-value">{formatKsh(expected)}</span>
+              <small>{t('cash.expectedHow', { when: last ? dateTime(last.at) : t('cash.morning') })}</small>
+            </div>
+          )}
+
+          <label className="field">
+            <span>{t('cash.howMuch')}</span>
+            <input
+              className="amount-input"
+              value={counted}
+              onChange={(e) => {
+                setCounted(e.target.value)
+                setBad(false)
+              }}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              autoFocus
+            />
+            <small>{t('cash.hint')}</small>
+          </label>
+
+          {bad && (
+            <p className="field-error" role="alert">
+              {t('cash.bad')}
+            </p>
+          )}
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {t('cash.check')}
+          </button>
+        </form>
       )}
 
       {history && history.length > 0 && (

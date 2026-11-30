@@ -70,8 +70,8 @@ export function Layout() {
           )
         )}
       </header>
-      {/* The global item search; hidden on the payment and Super admin pages like the mic. */}
-      {showMic && <SearchBar />}
+      {/* The item search lives on the Home page only (the owner's choice), so other pages stay uncluttered. */}
+      {path === '/' && <SearchBar />}
       </div>
 
       <main className="content">

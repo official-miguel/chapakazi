@@ -2764,3 +2764,23 @@ a.btn {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* Check the cash: what should be there, big, above the one question. */
+.cash-expected {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.cash-expected small {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.cash-result {
+  text-align: center;
+}
