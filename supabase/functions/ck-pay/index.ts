@@ -85,18 +85,26 @@ async function start(req: Request): Promise<Response> {
   try { body = await req.json() } catch { return reply({ error: 'bad_request' }, 400) }
   const period = body.period === null ? null : String(body.period ?? '')
   const shops = Number(body.shops)
+  const customPlanId = body.custom_plan_id == null ? null : String(body.custom_plan_id)
   const phone = normalizePhone(String(body.phone ?? ''))
   if (!phone) return reply({ error: 'bad_phone' }, 400)
-  if (period !== null && !['daily', 'weekly', 'monthly'].includes(period)) return reply({ error: 'bad_period' }, 400)
-  if (!Number.isInteger(shops)) return reply({ error: 'bad_shops' }, 400)
+  if (customPlanId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customPlanId)) {
+    return reply({ error: 'bad_custom_plan' }, 400)
+  }
+  if (customPlanId === null && period !== null && !['daily', 'weekly', 'monthly'].includes(period)) return reply({ error: 'bad_period' }, 400)
+  if (customPlanId === null && !Number.isInteger(shops)) return reply({ error: 'bad_shops' }, 400)
 
   const config = await loadConfig()
   if (!config) return reply({ error: 'not_set_up' }, 503)
 
   // The price comes from here, never from the phone.
-  const { data: made, error } = await admin.rpc('ck_internal_sub_start', {
-    p_owner: uid, p_period: period, p_shops: shops, p_phone: phone, p_env: config.env,
-  })
+  const { data: made, error } = customPlanId
+    ? await admin.rpc('ck_internal_sub_start_custom', {
+        p_owner: uid, p_custom_plan: customPlanId, p_phone: phone, p_env: config.env,
+      })
+    : await admin.rpc('ck_internal_sub_start', {
+        p_owner: uid, p_period: period, p_shops: shops, p_phone: phone, p_env: config.env,
+      })
   if (error) return reply({ error: 'server_error' }, 500)
   if (!made?.ok) return reply({ error: made?.error ?? 'server_error', owned: made?.owned }, 400)
 

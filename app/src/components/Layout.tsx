@@ -10,12 +10,14 @@ import { useOnline } from '../useOnline'
 import { usePendingCount } from './BackupCard'
 import { MoveBanner } from './MoveBanner'
 import { PlanBanner } from './PlanBanner'
+import { SearchBar } from './SearchBar'
 import { Sheet } from './Sheet'
 import { VoiceSheet } from './VoiceSheet'
 
 const tabs: { to: string; label: WordKey; icon: typeof Home }[] = [
   { to: '/', label: 'nav.home', icon: Home },
-  { to: '/ledger', label: 'nav.ledger', icon: BookOpen },
+  // The tab has room for one short word; the page title uses the full name (nav.ledger).
+  { to: '/ledger', label: 'nav.ledgerTab', icon: BookOpen },
   { to: '/stock', label: 'nav.stock', icon: Package },
   { to: '/debts', label: 'nav.debts', icon: Users },
   { to: '/more', label: 'nav.more', icon: Menu },
@@ -44,6 +46,7 @@ export function Layout() {
 
   return (
     <div className="app">
+      <div className="top-sticky">
       <header className="topbar">
         <button type="button" className="ctx-btn" onClick={() => setSwitching(true)}>
           <span className="ctx-text">
@@ -67,6 +70,9 @@ export function Layout() {
           )
         )}
       </header>
+      {/* The global item search; hidden on the payment and Super admin pages like the mic. */}
+      {showMic && <SearchBar />}
+      </div>
 
       <main className="content">
         <MoveBanner />

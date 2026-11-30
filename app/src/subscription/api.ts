@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
 import { demoApi, demoOn } from './demo'
 import { planView } from './gate'
-import type { Period, PlanName, PriceRow } from './pricing'
+import type { CustomPlan, Period, PlanName, PriceRow } from './pricing'
 
 export interface PlanStatus {
   role: 'owner' | 'worker'
@@ -32,6 +32,10 @@ export interface PlanStatus {
   chosen_period?: Period | null
   chosen_shops?: number | null
   chosen_at?: string | null
+  chosen_custom_plan_id?: string | null
+  chosen_custom_plan_name?: string | null
+  custom_plan_id?: string | null
+  custom_plan_name?: string | null
 }
 
 /** A plan chosen during the trial, kept on the phone too (works offline). */
@@ -43,6 +47,9 @@ export interface Quote {
   owned?: number
   kind: 'renew' | 'add_shops'
   period: Period | null
+  custom_plan_id?: string | null
+  custom_plan_name?: string | null
+  days?: number
   shops: number
   plan: PlanName
   renewal: number
@@ -74,14 +81,16 @@ export class PayError extends Error {
 
 export interface PlanApi {
   prices(): Promise<PriceRow[]>
+  customPlans(): Promise<CustomPlan[]>
   status(businessId: string | null): Promise<PlanStatus>
-  quote(period: Period | null, shops: number): Promise<Quote>
-  start(period: Period | null, shops: number, phone: string): Promise<{ payment_id: string; amount: number }>
+  quote(period: Period | null, shops: number, customPlanId?: string | null): Promise<Quote>
+  start(period: Period | null, shops: number, phone: string, customPlanId?: string | null): Promise<{ payment_id: string; amount: number }>
   check(paymentId: string): Promise<PayStatus>
   /** Starts (or looks up) the 5 minutes of use after the plan has ended. */
   startGrace(businessId: string | null): Promise<{ ok: boolean; error?: string; grace_until?: string }>
   /** Remembers the plan chosen during the trial. Charges nothing. */
   choose(period: Period, shops: number): Promise<{ ok: boolean; error?: string }>
+  chooseCustom(customPlanId: string): Promise<{ ok: boolean; error?: string }>
 }
 
 /** Reads the server's error code out of a failed server-function call. */
@@ -105,21 +114,29 @@ const serverApi: PlanApi = {
     if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
     return data as PriceRow[]
   },
+  async customPlans() {
+    if (!supabase) throw new PayError('no_account')
+    const { data, error } = await supabase.from('ck_sub_custom_plans').select('id, name, price_kes, days, shops, active').eq('active', true)
+    if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
+    return data as CustomPlan[]
+  },
   async status(businessId) {
     if (!supabase) throw new PayError('no_account')
     const { data, error } = await supabase.rpc('ck_sub_status', { p_business: businessId })
     if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
     return data as PlanStatus
   },
-  async quote(period, shops) {
+  async quote(period, shops, customPlanId) {
     if (!supabase) throw new PayError('no_account')
-    const { data, error } = await supabase.rpc('ck_sub_quote', { p_period: period, p_shops: shops })
+    const { data, error } = customPlanId
+      ? await supabase.rpc('ck_sub_quote_custom', { p_custom_plan: customPlanId })
+      : await supabase.rpc('ck_sub_quote', { p_period: period, p_shops: shops })
     if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
     return data as Quote
   },
-  async start(period, shops, phone) {
+  async start(period, shops, phone, customPlanId) {
     if (!supabase) throw new PayError('no_account')
-    const { data, error } = await supabase.functions.invoke('ck-pay/start', { body: { period, shops, phone } })
+    const { data, error } = await supabase.functions.invoke('ck-pay/start', { body: { period, shops, phone, custom_plan_id: customPlanId ?? null } })
     if (error) throw new PayError(await errorCode(error))
     return data
   },
@@ -138,6 +155,12 @@ const serverApi: PlanApi = {
   async choose(period, shops) {
     if (!supabase) throw new PayError('no_account')
     const { data, error } = await supabase.rpc('ck_sub_choose', { p_period: period, p_shops: shops })
+    if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
+    return data
+  },
+  async chooseCustom(customPlanId) {
+    if (!supabase) throw new PayError('no_account')
+    const { data, error } = await supabase.rpc('ck_sub_choose_custom', { p_custom_plan: customPlanId })
     if (error) throw new PayError(navigator.onLine ? 'server_error' : 'offline')
     return data
   },

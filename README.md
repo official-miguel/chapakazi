@@ -7,13 +7,14 @@ A simple business ledger for small shops in Kenya. It replaces the notebook: sal
 Everything is saved on the device first, so it works with no internet. With an account it also backs up and syncs between phones.
 
 - **Roles:** an owner with one or more businesses, and workers who each see one shop. PIN lock per person.
-- **Ledger:** sales and expenses, a day-by-day list, and edits that keep the full history. Nothing is erased.
+- **Cash book:** sales and expenses, a day-by-day list, and edits that keep the full history. Nothing is erased. Each entry starts with its item: type it and tap one of the suggestions (items in stock, often sold, or paid for before).
 - **Stock:** items in any unit, stock that follows every sale, low-stock warnings. Buying prices are owner-only.
-- **Debts:** credit against named customers, part-payments, credit-limit warnings, WhatsApp and SMS reminders.
+- **Debts:** goods given on debt to named customers, part-payments, debt-limit warnings, WhatsApp and SMS reminders.
 - **Owner alerts:** quiet notes when a worker lowers an amount late, deletes late, or passes a credit limit.
 - **Backup and sync:** owners sign in with email and password; workers link their own phone with an invite code. If two phones change the same record, the later phone time wins and both edits stay in the history.
 
 - **Plans and payments:** owners pay by M-Pesa STK Push from inside the app. See [Plans and payments](#plans-and-payments-m-pesa-stk-push).
+- **Smart product search and stock entry:** one search bar on every screen (typing with mistakes, photo, or voice), and adding stock from a photo plus a spoken or typed sentence. See [Smart search and stock entry](#smart-search-and-stock-entry).
 
 ## Run it
 
@@ -80,6 +81,66 @@ Plan names follow the shop count: Starter 1, Growth 2–3, Business 4–5, Enter
 
 **Tests:** `npm --prefix app test` runs the price formula and the Safaricom message checks.
 
+## Smart search and stock entry
+
+### What it does
+
+- **Search bar** (top of every screen): type an item's name, barcode, SKU, brand, category or another name the shop taught it. Spelling mistakes, words run together ("bluband"), Swahili names ("sukari") and spoken sizes ("sugar two kilo") all work. Results show photo, price and stock, with a **Sell** button that starts a sale. Arrow keys move, Enter sells, Esc closes. Recent searches are kept on the phone. No match: **Add as new product**.
+- **Photo search** (camera icon): the phone shrinks the photo to 1024 px, then reads a barcode with the browser's own reader where there is one (Chrome on Android). An exact barcode match needs no AI call. Otherwise the photo goes to the `ck-ai` server function, a vision model names the products, and they are matched against the shop's items. The top 5 show with a "% sure". The seller confirms one, or taps **None of these, create new product**, which opens the new-item form already filled from the photo.
+- **Voice search** (mic icon, EN/SW toggle): the browser's own speech recognition, free. Where a browser has none, it records up to 12 seconds and the server transcribes it (needs an account).
+- **Add stock** (Stock → *Add stock: photo or voice*): say or type "50 pieces of Blue Band 250g at 180 each", or several items at once ("…, 20 kilo sugar buying 120 selling 150"), or take a photo with several products in it. Every line becomes an editable card. **Nothing is saved until you tap Save.** A price said without "buying" or "selling" asks which one it is.
+- **Price help** on each card: the selling price now, the last buying price (owner only), the price history, and, if there is no selling price, a suggestion of *buying price + the shop's margin* with a **Use** button. It is never filled in on its own.
+- **Audit trail:** every stock change records who, when, stock before and after, and the source (`manual`, `image` or `voice`). Every price change is kept in the price history (buying prices are owner-only, on the phone and on the server).
+- **Roles:** owners and workers can add stock and selling prices (as before). Only owners see or set buying prices and the web estimate.
+
+Search runs **on the phone** over its own copy of the items, so it works offline and costs nothing. That is why there is no server search index (pg_trgm). Image embeddings (CLIP + pgvector) are not used: they need a model server, and the vision model plus name matching is accurate enough for a shop's few hundred items.
+
+### Set up
+
+1. Apply the migration `supabase/migrations/0016_ck_smart_search.sql`, then run `supabase/tests/ck_smart_search_test.sql` in the SQL editor (it rolls itself back).
+2. Deploy the function (it checks the login itself and needs it, so keep JWT verification on):
+
+   ```bash
+   supabase functions deploy ck-ai
+   ```
+
+3. Set the function secrets. Keys live only here, never in the app or its `.env`:
+
+   | Secret | What it is | Default |
+   |---|---|---|
+   | `VISION_PROVIDER` | `anthropic` or `gemini` | `anthropic` |
+   | `VISION_API_KEY` | API key for that provider. If unset, the Gemini key saved in Super admin is used with Gemini. | none |
+   | `VISION_MODEL` | Model override | `claude-opus-5-5` (Anthropic), `gemini-2.5-flash` (Gemini) |
+   | `STT_PROVIDER` | Speech-to-text backup: `openai` (Whisper) or `gemini` | `openai` if `STT_API_KEY` is set, else `gemini` |
+   | `STT_API_KEY` | OpenAI key for Whisper | none |
+   | `WEB_PRICE_ESTIMATE` | `on` to allow the web price estimate | off |
+   | `AI_CAP_IDENTIFY`, `AI_CAP_TRANSCRIBE`, `AI_CAP_ESTIMATE` | Calls per login per day | 60, 100, 20 |
+
+   ```bash
+   supabase secrets set VISION_API_KEY=... VISION_PROVIDER=anthropic
+   ```
+
+### Security and privacy
+
+- The function accepts only signed-in Chapa Biz logins and counts each call against a daily cap per login (`ck_ai_usage`, which phones cannot read).
+- Photos must be JPEG, PNG or WebP, at most 1.5 MB, and the file's first bytes must match its type. Audio is capped at 2 MB.
+- Photos and recordings are passed straight to the AI provider and **not stored** by Chapa Biz. Only a ~15 KB thumbnail is kept, and only if the seller saves it with an item. **More → Stock and prices → Keep item photos** turns that off and empties the shop's photos on every phone and on the server.
+- The default margin for suggested prices is under **More → Stock and prices** (owner, one shop open). Default 25%.
+
+### Web price estimate (off by default)
+
+For an item the shop has never priced, the owner can look up a price **range** on the web. It is labelled "Estimate from the web, not verified", shows its sources, and only fills the selling-price box when the owner taps **Use**. It is saved only when they tap Save. To turn it on, set both:
+
+- server: `supabase secrets set WEB_PRICE_ESTIMATE=on`
+- app build: `VITE_WEB_PRICE_ESTIMATE=on` in `app/.env`, then rebuild.
+
+### Cost notes (check current prices before going live)
+
+- Typed search, barcode matches, browser speech recognition and the stock sentence reader cost nothing: they run on the phone with no AI.
+- One photo with the default `claude-opus-5-5` at low effort is about 1,500 input and ~600 output tokens, roughly **US$0.02 (about KSh 2.50)**. Setting `VISION_MODEL=claude-haiku-5-5` costs far less per photo, with somewhat weaker label reading. The daily cap limits what one login can spend.
+- The web estimate uses Claude's web search tool, billed per search on top of tokens (at most 3 searches per lookup).
+- Whisper speech-to-text is billed per minute of audio; recordings are capped at 12 seconds.
+
 ## Where things are
 
 | Path | What it holds |
@@ -94,5 +155,9 @@ Plan names follow the shop count: Starter 1, Growth 2–3, Business 4–5, Enter
 | `supabase/functions/ck-pay` | Plan payments: STK Push, status checks, Safaricom callback |
 | `app/src/subscription` | Plan prices, talking to ck-pay, practice mode |
 | `supabase/tests` | Database checks you can run in the SQL editor |
+| `app/src/search` | Smart search: fuzzy matching, photo search, calls to ck-ai |
+| `app/src/voice/stockPhrase.ts` | Reads "50 Blue Band 250g at 180 each" into a stock line |
+| `app/src/pricing.ts`, `photos.ts` | Price help and suggestions; item photo keeping |
+| `supabase/functions/ck-ai` | Vision, speech-to-text and web price estimate (AI keys live here) |
 | `app/src/i18n.tsx` | Every word shown in the app, in English and Swahili |
 | `app/src/theme.css` | Colours and sizes |

@@ -87,7 +87,10 @@ export function CustomerScreen() {
             </a>
           </div>
         ) : (
-          <p className="hint-note">{t('debts.noPhone')}</p>
+          // A button, not a note: one tap opens the form where the number goes.
+          <button type="button" className="btn btn-quiet btn-small" onClick={() => setEditing(true)}>
+            <MessageCircle size={20} aria-hidden /> {t('debts.addPhone')}
+          </button>
         ))}
 
       {entries.length > 0 && (

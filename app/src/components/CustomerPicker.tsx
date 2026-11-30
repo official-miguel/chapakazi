@@ -26,12 +26,15 @@ export function CustomerPicker({
   value,
   locked = false,
   onChange,
+  onTyped,
 }: {
   shopId: string
   value: Customer | null
   /** True when the customer cannot be changed (editing an entry, or opened from a customer's page). */
   locked?: boolean
   onChange: (customer: Customer | null) => void
+  /** Told what is typed in the box, so the form can use a name that was typed but not tapped. */
+  onTyped?: (text: string) => void
 }) {
   const { t } = useI18n()
   const balanceText = useBalanceText()
@@ -71,6 +74,7 @@ export function CustomerPicker({
     const created = await db.customers.get(id)
     if (created) onChange(created)
     setSearch('')
+    onTyped?.('')
   }
 
   return (
@@ -78,7 +82,10 @@ export function CustomerPicker({
       <span>{t('entry.customer')}</span>
       <input
         value={search}
-        onChange={(e) => setSearch(e.target.value)}
+        onChange={(e) => {
+          setSearch(e.target.value)
+          onTyped?.(e.target.value)
+        }}
         placeholder={t('entry.customerSearch')}
         aria-label={t('entry.customerSearch')}
         maxLength={60}

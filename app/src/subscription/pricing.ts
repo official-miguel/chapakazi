@@ -20,6 +20,15 @@ export interface PriceRow {
   addon_kes: number
 }
 
+export interface CustomPlan {
+  id: string
+  name: string
+  price_kes: number
+  days: number
+  shops: number
+  active: boolean
+}
+
 export function planName(shops: number): PlanName {
   if (shops <= 1) return 'starter'
   if (shops <= 3) return 'growth'

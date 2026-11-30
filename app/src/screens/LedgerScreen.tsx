@@ -52,8 +52,12 @@ export function LedgerScreen() {
 
       {entries && entries.length > 0 && (
         <p className="day-sums">
-          <span className="money-in">+ {formatKsh(sums.inCents)}</span>
-          <span className="money-out">− {formatKsh(sums.outCents)}</span>
+          <span className="money-in">
+            {t('ledger.in')}: {formatKsh(sums.inCents)}
+          </span>
+          <span className="money-out">
+            {t('ledger.out')}: {formatKsh(sums.outCents)}
+          </span>
         </p>
       )}
 

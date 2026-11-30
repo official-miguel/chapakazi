@@ -78,7 +78,7 @@ const LINK = words('of ya za la wa cha vya')
 const COUNTED = words('pcs pkts crates bunches cups')
 
 /** Spoken unit words, and which unit each one means. */
-const UNIT_OF: Record<string, string> = {}
+export const UNIT_OF: Record<string, string> = {}
 for (const [unit, list] of Object.entries({
   kg: 'kilo kilos kg kgs',
   g: 'gram grams gramu g',
@@ -107,7 +107,7 @@ const SAME_GOODS = [
   'cabbage kabichi', 'kale sukuma', 'maize mahindi', 'meat nyama', 'fish samaki', 'charcoal makaa',
   'paraffin kerosene mafuta-taa', 'matches kiberiti', 'airtime credo',
 ].map((group) => group.split(' '))
-const sameGoods = (a: string, b: string) => SAME_GOODS.some((group) => group.includes(a) && group.includes(b))
+export const sameGoods = (a: string, b: string) => SAME_GOODS.some((group) => group.includes(a) && group.includes(b))
 
 export function normalise(text: string): string[] {
   return text

@@ -4,7 +4,7 @@
 import { supabase } from '../supabase'
 import type { PayState } from './api'
 import { demoFlag } from './demo'
-import type { Period, PriceRow } from './pricing'
+import type { CustomPlan, Period, PriceRow } from './pricing'
 
 export interface AdminPayment {
   id: string
@@ -66,6 +66,36 @@ export async function savePrice(period: Period, base: number, addon: number): Pr
   if (error) throw error
 }
 
+export async function loadCustomPlans(): Promise<CustomPlan[]> {
+  if (adminDemo()) return demoCustomPlans.map((p) => ({ ...p }))
+  const { data, error } = await need().rpc('ck_admin_custom_plans')
+  if (error) throw error
+  return data as CustomPlan[]
+}
+
+export async function saveCustomPlan(plan: Omit<CustomPlan, 'id'> & { id: string | null }): Promise<string> {
+  if (adminDemo()) {
+    if (plan.id) {
+      const row = demoCustomPlans.find((p) => p.id === plan.id)
+      if (row) Object.assign(row, plan)
+      return plan.id
+    }
+    const id = `custom-${Date.now()}`
+    demoCustomPlans.push({ ...plan, id })
+    return id
+  }
+  const { data, error } = await need().rpc('ck_admin_save_custom_plan', {
+    p_id: plan.id,
+    p_name: plan.name,
+    p_price: plan.price_kes,
+    p_days: plan.days,
+    p_shops: plan.shops,
+    p_active: plan.active,
+  })
+  if (error) throw error
+  return data as string
+}
+
 export async function loadStkStatus(): Promise<StkStatus> {
   if (adminDemo()) return demoStk
   const { data, error } = await need().rpc('ck_admin_stk_status')
@@ -94,6 +124,9 @@ const demoPrices: PriceRow[] = [
   { period: 'daily', days: 1, base_kes: 49, addon_kes: 29 },
   { period: 'weekly', days: 7, base_kes: 299, addon_kes: 179 },
   { period: 'monthly', days: 30, base_kes: 1199, addon_kes: 699 },
+]
+const demoCustomPlans: CustomPlan[] = [
+  { id: 'custom-demo-1', name: 'Market Starter', price_kes: 799, days: 30, shops: 1, active: true },
 ]
 let demoStk: StkStatus = { set: false }
 const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()

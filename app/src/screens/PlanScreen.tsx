@@ -1,14 +1,17 @@
 import { Check, Clock, Lock, Minus, Plus, RotateCcw, Smartphone, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import type { WordKey } from '../i18n'
 import { useSession } from '../session'
+import { demoOn } from '../subscription/demo'
+import { useSyncState } from '../sync'
 import { beginGrace, choosePlan, PayError, planApi, refreshPlan, usePlan } from '../subscription/api'
 import { GRACE_MINUTES, usualChoice } from '../subscription/gate'
 import type { PayStatus, Quote } from '../subscription/api'
 import { formatKes, periodTotal, PERIODS, planName, savingVsDaily } from '../subscription/pricing'
-import type { Period, PlanName, PriceRow } from '../subscription/pricing'
+import type { CustomPlan, Period, PlanName, PriceRow } from '../subscription/pricing'
 
 const planWord: Record<PlanName, WordKey> = {
   starter: 'plan.starter',
@@ -32,6 +35,7 @@ const startError = (code: string): WordKey =>
       no_account: 'plan.errNoAccount',
       fewer_than_owned: 'plan.errFewer',
       exempt: 'plan.freeText',
+      bad_custom_plan: 'plan.errOther',
     }) as Record<string, WordKey>
   )[code] ?? 'plan.errOther'
 
@@ -96,7 +100,31 @@ function GraceOffer({ used, businessId }: { used: boolean; businessId: string | 
  * Choose shops, choose a period, pay by M-Pesa. `locked` is the full-screen version shown when
  * the plan has run out: then nothing else in the app opens.
  */
+/**
+ * A plan belongs to an account. Without one there is nothing to choose or pay yet, so the page
+ * says that in one line and points to where the account is made, instead of failing to load.
+ */
 export function PlanScreen({ locked = false }: { locked?: boolean }) {
+  const { t } = useI18n()
+  const sync = useSyncState()
+  if (!locked && !demoOn()) {
+    if (!sync.checked) return null
+    if (!sync.signedIn) {
+      return (
+        <>
+          <h1 className="screen-title">{t('plan.title')}</h1>
+          <p className="summary-text">{t('plan.needAccount')}</p>
+          <Link to="/more" className="btn btn-primary">
+            {t('plan.toAccount')}
+          </Link>
+        </>
+      )
+    }
+  }
+  return <PlanSteps locked={locked} />
+}
+
+function PlanSteps({ locked }: { locked: boolean }) {
   const { t, lang } = useI18n()
   const { dir, person, views, business, ownsShop, lock } = useSession()
   const isOwner = views.some((v) => v.role === 'admin')
@@ -105,6 +133,7 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
 
   const ownedShops = Math.max(1, dir.businesses.filter((b) => ownsShop(b.id)).length, status?.owned_shops ?? 0)
   const [prices, setPrices] = useState<PriceRow[] | null>(null)
+  const [customPlans, setCustomPlans] = useState<CustomPlan[] | null>(null)
   const [loadError, setLoadError] = useState<WordKey | null>(null)
   const [step, setStep] = useState<Step>('shops')
   // The plan they usually buy (or chose during the trial) is offered first; "choose another"
@@ -115,6 +144,7 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
   const [choosing, setChoosing] = useState(false)
   const [shops, setShops] = useState(() => usual?.shops ?? Math.max(ownedShops, status?.shops ?? 1))
   const [period, setPeriod] = useState<Period | null>(usual?.period ?? 'monthly')
+  const [selectedCustomPlan, setSelectedCustomPlan] = useState<CustomPlan | null>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [phone, setPhone] = useState(() => lastPayPhone() || person?.phone || '')
   const [error, setError] = useState<WordKey | null>(null)
@@ -127,9 +157,11 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
 
   useEffect(() => {
     if (!isOwner) return
-    planApi
-      .prices()
-      .then((rows) => setPrices(PERIODS.map((p) => rows.find((r) => r.period === p)!).filter(Boolean)))
+    Promise.all([planApi.prices(), planApi.customPlans()])
+      .then(([rows, plans]) => {
+        setPrices(PERIODS.map((p) => rows.find((r) => r.period === p)!).filter(Boolean))
+        setCustomPlans(plans)
+      })
       .catch((e) => setLoadError(startError(e instanceof PayError ? e.code : 'other')))
   }, [isOwner])
 
@@ -197,18 +229,56 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
       return
     }
     setPeriod(chosen)
+    setSelectedCustomPlan(null)
     setChoosing(false)
     setStep('shops')
   }
 
   const openPay = async (chosen: Period | null, count = shops) => {
     setPeriod(chosen)
+    setSelectedCustomPlan(null)
     setShops(count)
     setStep('pay')
     setQuote(null)
     setError(null)
     try {
       const q = await planApi.quote(chosen, count)
+      if (!q.ok) setError(startError(q.error ?? 'other'))
+      setQuote(q)
+    } catch (e) {
+      setError(startError(e instanceof PayError ? e.code : 'other'))
+    }
+  }
+
+  const saveCustomChoice = async (plan: CustomPlan) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await planApi.chooseCustom(plan.id)
+      if (!result.ok) {
+        setError(startError(result.error ?? 'other'))
+        return
+      }
+      void refreshPlan(null)
+      setSelectedCustomPlan(plan)
+      setChoosing(false)
+      setStep('shops')
+    } catch (e) {
+      setError(startError(e instanceof PayError ? e.code : 'other'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openCustomPay = async (plan: CustomPlan) => {
+    setPeriod(null)
+    setSelectedCustomPlan(plan)
+    setShops(plan.shops)
+    setStep('pay')
+    setQuote(null)
+    setError(null)
+    try {
+      const q = await planApi.quote(null, plan.shops, plan.id)
       if (!q.ok) setError(startError(q.error ?? 'other'))
       setQuote(q)
     } catch (e) {
@@ -246,7 +316,7 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
     setBusy(true)
     setError(null)
     try {
-      const started = await planApi.start(period, shops, phone)
+      const started = await planApi.start(period, shops, phone, selectedCustomPlan?.id)
       rememberPayPhone(phone)
       setPayment({ payment_id: started.payment_id, status: 'pending', amount: started.amount, receipt: null, result_code: null, expires_at: null })
       setStep('waiting')
@@ -259,7 +329,10 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
   }
 
   const stepNo = step === 'shops' ? 1 : step === 'period' ? 2 : 3
-  const showUsual = step === 'shops' && !choosing && usual !== null
+  const suggestedCustomId = trialRunning ? status?.chosen_custom_plan_id : status?.custom_plan_id
+  const suggestedCustom = selectedCustomPlan ?? customPlans?.find((p) => p.id === suggestedCustomId)
+  const showCustomUsual = step === 'shops' && !choosing && !!suggestedCustom
+  const showUsual = step === 'shops' && !choosing && usual !== null && !showCustomUsual
   const usualRow = usual ? prices?.find((p) => p.period === usual.period) : undefined
   const usualPrice = usual && usualRow ? periodTotal(usualRow, usual.shops) : null
 
@@ -272,7 +345,7 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
         <section className={status.active ? 'card plan-now' : 'card plan-now plan-now-over'}>
           <p className="plan-now-label">{t('plan.current')}</p>
           <p className="plan-now-name">
-            {status.in_trial ? t('plan.trial') : t(planWord[status.plan ?? 'starter'])}
+            {status.in_trial ? t('plan.trial') : status.custom_plan_name ?? t(planWord[status.plan ?? 'starter'])}
             {!status.in_trial && <span className="plan-now-shops"> · {t('plan.shopsN', { n: status.shops ?? 1 })}</span>}
           </p>
           <p className="plan-now-date">
@@ -312,11 +385,28 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
         </section>
       )}
 
-      {trialRunning && !showUsual && status && (
+      {showCustomUsual && suggestedCustom && (
+        <section className="card plan-usual">
+          <p className="plan-now-label">{t(trialRunning ? 'plan.afterTrial' : 'plan.usual')}</p>
+          <p className="plan-now-name">{suggestedCustom.name}</p>
+          <p className="plan-usual-price">{formatKes(suggestedCustom.price_kes)} <span className="period-per">{t('plan.customDuration', { n: suggestedCustom.days })}</span></p>
+          <p className="card-note">{t('plan.shopsN', { n: suggestedCustom.shops })}</p>
+          {trialRunning && status ? (
+            <p className="card-note plan-free-note">{t('plan.nothingNow', { date: date(status.expires_at) })}</p>
+          ) : (
+            <button type="button" className="btn btn-primary btn-pay" disabled={!customPlans} onClick={() => void openCustomPay(suggestedCustom)}>
+              <Smartphone size={22} aria-hidden /> {t('plan.payBtn', { amount: formatKes(suggestedCustom.price_kes) })}
+            </button>
+          )}
+          <button type="button" className="btn btn-quiet" onClick={() => setChoosing(true)}>{t('plan.otherPlans')}</button>
+        </section>
+      )}
+
+      {trialRunning && !showUsual && !showCustomUsual && status && (
         <p className="card-note plan-free-note">{t('plan.trialChoose', { date: date(status.expires_at) })}</p>
       )}
 
-      {!showUsual && !trialRunning && step !== 'waiting' && step !== 'done' && (
+      {!showUsual && !showCustomUsual && !trialRunning && step !== 'waiting' && step !== 'done' && (
         <p className="plan-steps" aria-label={t('plan.stepOf', { n: stepNo })}>
           {[1, 2, 3].map((n) => (
             <span key={n} className={n <= stepNo ? 'plan-dot plan-dot-on' : 'plan-dot'} />
@@ -326,7 +416,7 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
       )}
 
       {/* Step 1: how many shops */}
-      {step === 'shops' && !showUsual && (
+      {step === 'shops' && !showUsual && !showCustomUsual && (
         <section className="card">
           <h2 className="card-title">{t('plan.howManyShops')}</h2>
           <div className="stepper">
@@ -381,6 +471,28 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
               </button>
             ))}
           </div>
+          {(customPlans ?? []).filter((p) => p.shops >= ownedShops).length > 0 && (
+            <>
+              <h2 className="card-title plan-h2">{t('plan.customPlans')}</h2>
+              <div className="period-cards">
+                {(customPlans ?? []).filter((p) => p.shops >= ownedShops).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={p.id === status?.chosen_custom_plan_id ? 'period-card period-best' : 'period-card'}
+                    disabled={busy}
+                    onClick={() => (trialRunning ? void saveCustomChoice(p) : void openCustomPay(p))}
+                  >
+                    {p.id === status?.chosen_custom_plan_id && <span className="period-ribbon">{t('plan.chosenShort')}</span>}
+                    <span className="period-name">{p.name}</span>
+                    <span className="period-price">{formatKes(p.price_kes)}</span>
+                    <span className="period-per">{t('plan.customDuration', { n: p.days })}</span>
+                    <span className="period-per">{t('plan.shopsN', { n: p.shops })}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           {canAddOnly && (
             <button type="button" className="btn btn-quiet" onClick={() => openPay(null)}>
               {t('plan.addOnly', { n: shops - (status?.shops ?? 1) })}
@@ -400,9 +512,9 @@ export function PlanScreen({ locked = false }: { locked?: boolean }) {
           {quote?.ok && (
             <table className="compare plan-summary">
               <tbody>
-                <tr><th scope="row">{t('plan.planLabel')}</th><td>{t(planWord[quote.plan])}</td></tr>
+                <tr><th scope="row">{t('plan.planLabel')}</th><td>{quote.custom_plan_name ?? t(planWord[quote.plan])}</td></tr>
                 <tr><th scope="row">{t('plan.shopsLabel')}</th><td>{quote.shops}</td></tr>
-                <tr><th scope="row">{t('plan.periodLabel')}</th><td>{quote.period ? t(periodWord[quote.period]) : t('plan.addOnlyShort')}</td></tr>
+                <tr><th scope="row">{t('plan.periodLabel')}</th><td>{quote.custom_plan_name ? t('plan.customDuration', { n: quote.days ?? 0 }) : quote.period ? t(periodWord[quote.period]) : t('plan.addOnlyShort')}</td></tr>
                 {quote.extra_now > 0 && quote.renewal > 0 && (
                   <tr><th scope="row">{t('plan.extraNow')}</th><td>{formatKes(quote.extra_now)}</td></tr>
                 )}

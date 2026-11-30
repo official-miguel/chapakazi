@@ -1,7 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { addCustomer } from '../customers'
 import { db, newId } from '../db'
 import type { Customer, Entry, EntryKind, EntryLine, ExpenseCategory, Item, PayMethod } from '../db'
 import { useI18n } from '../i18n'
@@ -9,6 +10,7 @@ import type { WordKey } from '../i18n'
 import { editEntry, parseAmount, recordEntry } from '../ledger'
 import { formatKsh } from '../money'
 import { useSession } from '../session'
+import { searchItems } from '../search/fuzzy'
 import { parseQty, round3 } from '../stock'
 import { useToast } from '../toast'
 import { formatQty, unitName } from '../units'
@@ -119,6 +121,9 @@ export function EntryForm({
   // One shop in view: always that one, even if the list of shops arrived after the form opened.
   const shopId = pickedShop || (shops.length === 1 ? shops[0].id : '')
   const [picked, setPicked] = useState<Customer | null>(forCustomer ?? draft?.customer ?? null)
+  // A name typed in the customer box but not tapped. Save uses it, so nobody is stopped by
+  // "choose the customer" when they have already written the name.
+  const [typedCustomer, setTypedCustomer] = useState('')
   // When editing, the customer is fixed; they are looked up only to show their name.
   const editedCustomer = useLiveQuery(
     async () => (editing?.customerId ? ((await db.customers.get(editing.customerId)) ?? null) : null),
@@ -126,20 +131,45 @@ export function EntryForm({
   )
   const customer = editing ? (editedCustomer ?? null) : picked
   const [lines, setLines] = useState<LineDraft[]>(() => (editing?.lines ?? draft?.lines ?? []).map(toDraft))
-  const [picking, setPicking] = useState(false)
-  const [search, setSearch] = useState('')
   const [error, setError] = useState<WordKey | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const items = useLiveQuery(
-    async () =>
-      takesItems && shopId
-        ? (await db.items.where('businessId').equals(shopId).toArray())
-            .filter((i) => !i.archived)
-            .sort((a, b) => a.name.localeCompare(b.name))
-        : [],
-    [takesItems, shopId],
-  )
+  // What the item box can suggest: the shop's items, the words it taught, how often each item
+  // sold lately, and what expenses were paid for before. Nothing fills in until it is tapped.
+  const usesItemBox = takesItems || kind === 'expense'
+  const known = useLiveQuery(async () => {
+    if (!usesItemBox || !shopId) return null
+    const since = Date.now() - 60 * 24 * 60 * 60 * 1000
+    const [all, aliases, recent] = await Promise.all([
+      db.items.where('businessId').equals(shopId).toArray(),
+      db.voiceAliases.where('businessId').equals(shopId).toArray(),
+      db.entries
+        .where('businessId')
+        .equals(shopId)
+        .filter((e) => !e.cancelled && e.occurredAt >= since)
+        .toArray()
+        .then((list) => list.sort((a, b) => b.occurredAt - a.occurredAt)),
+    ])
+    const sold = new Map<string, number>()
+    const paid = new Map<string, { text: string; n: number; category?: ExpenseCategory }>()
+    for (const e of recent) {
+      for (const l of e.lines ?? []) sold.set(l.itemId, (sold.get(l.itemId) ?? 0) + 1)
+      const text = e.note?.trim()
+      if (e.kind === 'expense' && text) {
+        const key = text.toLowerCase()
+        // Newest first wins the reason ("What for?"), so tapping it later picks the same one.
+        const before = paid.get(key)
+        paid.set(key, { text: before?.text ?? text, n: (before?.n ?? 0) + 1, category: before?.category ?? e.category })
+      }
+    }
+    return {
+      items: all.filter((i) => !i.archived),
+      aliases,
+      sold,
+      paidFor: [...paid.values()].sort((a, b) => b.n - a.n).map((x) => x.text),
+      paidCategory: new Map([...paid.values()].map((x) => [x.text, x.category])),
+    }
+  }, [usesItemBox, shopId])
 
   if (!person) return null
 
@@ -191,7 +221,7 @@ export function EntryForm({
   const save = async (e: FormEvent) => {
     e.preventDefault()
     const amountCents = parseAmount(amount)
-    if (needsCustomer && !customer) {
+    if (needsCustomer && !customer && !typedCustomer.trim()) {
       setError('entry.customerNeeded')
       return
     }
@@ -223,6 +253,22 @@ export function EntryForm({
     if (saving) return
     setSaving(true)
     try {
+      // The typed name: the customer with exactly that name, or a new customer if nobody's name
+      // is like it. If several names are alike, the person taps the right one instead.
+      let who = customer
+      if (needsCustomer && !who) {
+        const name = typedCustomer.trim()
+        const all = await db.customers.where('businessId').equals(shopId).toArray()
+        const wanted = name.toLowerCase()
+        who = all.find((c) => c.name.toLowerCase() === wanted) ?? null
+        if (!who && !all.some((c) => c.name.toLowerCase().includes(wanted))) {
+          who = (await db.customers.get(await addCustomer(shopId, { name }))) ?? null
+        }
+        if (!who) {
+          setError('entry.customerPick')
+          return
+        }
+      }
       const data = {
         kind,
         amountCents,
@@ -233,18 +279,53 @@ export function EntryForm({
       }
       const actor = { personId: person.id, isOwner: ownsShop(shopId) }
       if (editing) await editEntry(editing.id, data, actor)
-      const newId = editing ? null : await recordEntry(shopId, data, actor, customer?.id, source)
+      const newId = editing ? null : await recordEntry(shopId, data, actor, who?.id, source)
       toast(t('entry.saved'))
       // After the "Saved" message, so anything the caller wants to say is what stays on screen.
-      if (newId) onSaved?.({ entryId: newId, lines: finalLines, customerId: customer?.id, category: data.category })
+      if (newId) onSaved?.({ entryId: newId, lines: finalLines, customerId: who?.id, category: data.category })
       onClose()
     } finally {
       setSaving(false)
     }
   }
 
-  const wanted = search.trim().toLowerCase()
-  const shown = (items ?? []).filter((i) => !wanted || i.name.toLowerCase().includes(wanted))
+  // Suggestions under the item box. Empty box: what sells most (or what was paid for before).
+  // Typed text: the closest matches, spelling mistakes allowed.
+  const typed = note.trim()
+  const oftenSold =
+    known && takesItems
+      ? [...known.items]
+          .filter((i) => (known.sold.get(i.id) ?? 0) > 0)
+          .sort((a, b) => (known.sold.get(b.id) ?? 0) - (known.sold.get(a.id) ?? 0))
+          .slice(0, 5)
+      : []
+  // A new shop has sold nothing yet: offer what is in stock instead.
+  const inStock =
+    known && takesItems && oftenSold.length === 0
+      ? known.items.filter((i) => !i.tracked || i.qty > 0).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 5)
+      : []
+  // Once an item is picked the empty-box list hides, so Save stays in reach; typing brings it back.
+  const itemSuggestions: Item[] =
+    !known || !takesItems
+      ? []
+      : typed
+        ? searchItems(typed, known.items, known.aliases, 5).map((h) => h.item)
+        : lines.length > 0
+          ? []
+          : oftenSold.length
+            ? oftenSold
+            : inStock
+  const paidSuggestions: string[] =
+    !known || kind !== 'expense'
+      ? []
+      : [
+          ...new Set([
+            ...known.paidFor.filter((x) => !typed || x.toLowerCase().includes(typed.toLowerCase())),
+            ...(typed ? searchItems(typed, known.items, known.aliases, 3).map((h) => h.item.name) : []),
+          ]),
+        ]
+          .filter((x) => x.toLowerCase() !== typed.toLowerCase())
+          .slice(0, 5)
 
   return (
     <Sheet title={title} onClose={onClose}>
@@ -282,13 +363,16 @@ export function EntryForm({
             locked={!!editing || !!forCustomer}
             onChange={(c) => {
               setPicked(c)
+              setTypedCustomer('')
               setError(null)
             }}
+            onTyped={setTypedCustomer}
           />
         )}
 
-        {takesItems && (
+        {usesItemBox && (
           <div className="field">
+            <span>{t(takesItems ? 'entry.item' : 'entry.paidFor')}</span>
             {lines.map((l) => (
               <div key={l.id} className="line">
                 <div className="line-head">
@@ -312,45 +396,67 @@ export function EntryForm({
               </div>
             ))}
 
-            <button type="button" className="btn btn-quiet picker-toggle" aria-expanded={picking} onClick={() => setPicking(!picking)}>
-              {picking ? <ChevronUp size={20} aria-hidden /> : <ChevronDown size={20} aria-hidden />}
-              {t(picking ? 'entry.hideItems' : 'entry.addItems')}
-            </button>
+            {/* Typing alone never fills anything in: a suggestion is used only when it is tapped. */}
+            <input
+              value={note}
+              onChange={(e) => {
+                setNote(e.target.value)
+                setError(null)
+              }}
+              placeholder={t(takesItems ? 'entry.itemHint' : 'entry.paidForHint')}
+              aria-label={t(takesItems ? 'entry.item' : 'entry.paidFor')}
+              maxLength={120}
+              autoComplete="off"
+              autoFocus={!editing && !fromMpesa && !(needsCustomer && !customer)}
+            />
 
-            {picking &&
-              (items && items.length === 0 ? (
-                <p className="picker-empty">{t('entry.noItems')}</p>
-              ) : (
-                <div className="picker">
-                  {(items?.length ?? 0) > 6 && (
-                    <input
-                      className="picker-search"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={t('entry.search')}
-                      aria-label={t('entry.search')}
-                    />
-                  )}
-                  {shown.map((item) => (
-                    <button key={item.id} type="button" className="picker-row" onClick={() => addItem(item)}>
-                      <span className="list-main">
-                        <span className="picker-name">{item.name}</span>
-                        <span className="list-sub">
-                          {[
-                            item.priceCents !== undefined ? formatKsh(item.priceCents) : null,
-                            item.tracked ? t('stock.left', { qty: formatQty(item.qty), unit: unitName(t, item.unit) }) : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
+            {(itemSuggestions.length > 0 || paidSuggestions.length > 0) && (
+              <div className="picker">
+                {!typed && (
+                  <p className="picker-head">{t(!takesItems ? 'entry.usual' : oftenSold.length ? 'entry.often' : 'entry.inStock')}</p>
+                )}
+                {itemSuggestions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="picker-row"
+                    onClick={() => {
+                      addItem(item)
+                      setNote('')
+                    }}
+                  >
+                    <span className="list-main">
+                      <span className="picker-name">{item.name}</span>
+                      <span className="list-sub">
+                        {[
+                          item.priceCents !== undefined ? formatKsh(item.priceCents) : null,
+                          item.tracked ? t('stock.left', { qty: formatQty(item.qty), unit: unitName(t, item.unit) }) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
-                      <span className="picker-plus" aria-hidden>
-                        +
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))}
+                    </span>
+                    <span className="picker-plus" aria-hidden>
+                      +
+                    </span>
+                  </button>
+                ))}
+                {paidSuggestions.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    className="picker-row"
+                    onClick={() => {
+                      setNote(text)
+                      const usual = known?.paidCategory.get(text)
+                      if (usual) setCategory(usual)
+                    }}
+                  >
+                    <span className="picker-name">{text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -367,7 +473,7 @@ export function EntryForm({
             autoComplete="off"
             placeholder="0"
             readOnly={fromMpesa}
-            autoFocus={!fromMpesa && !editing?.lines?.length && !(needsCustomer && !customer)}
+            autoFocus={!usesItemBox && !fromMpesa && !(needsCustomer && !customer)}
             aria-invalid={error === 'entry.amountBad'}
           />
         </label>
@@ -421,10 +527,13 @@ export function EntryForm({
           </div>
         )}
 
-        <label className="field">
-          <span>{t('entry.note')}</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} autoComplete="off" />
-        </label>
+        {/* Sales, debts and expenses name their item above; a debt payment keeps a plain note. */}
+        {!usesItemBox && (
+          <label className="field">
+            <span>{t('entry.note')}</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} autoComplete="off" />
+          </label>
+        )}
 
         {error && (
           <p className="field-error" role="alert">

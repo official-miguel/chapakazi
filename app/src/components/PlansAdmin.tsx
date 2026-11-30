@@ -2,10 +2,10 @@ import { Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useI18n } from '../i18n'
 import type { WordKey } from '../i18n'
-import { loadAccounts, loadPrices, loadSubPayments, savePrice, setMustPay } from '../subscription/admin'
+import { loadAccounts, loadCustomPlans, loadPrices, loadSubPayments, saveCustomPlan, savePrice, setMustPay } from '../subscription/admin'
 import type { AdminAccount, AdminPayment } from '../subscription/admin'
 import { formatKes, periodTotal, PERIODS, planName } from '../subscription/pricing'
-import type { Period, PriceRow } from '../subscription/pricing'
+import type { CustomPlan, Period, PriceRow } from '../subscription/pricing'
 import { useToast } from '../toast'
 import { useTimeFormat } from '../useTimeFormat'
 
@@ -347,6 +347,125 @@ function Prices() {
           </section>
         )
       })}
+      <CustomPlans />
     </>
+  )
+}
+
+type CustomDraft = { id: string | null; name: string; price: string; days: string; shops: string; active: boolean }
+const emptyCustomDraft = (): CustomDraft => ({ id: null, name: '', price: '', days: '30', shops: '1', active: true })
+
+function CustomPlans() {
+  const { t } = useI18n()
+  const toast = useToast()
+  const [rows, setRows] = useState<CustomPlan[] | null>(null)
+  const [draft, setDraft] = useState<CustomDraft>(emptyCustomDraft)
+  const [failed, setFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const load = useCallback(() => {
+    loadCustomPlans()
+      .then((r) => {
+        setRows(r)
+        setFailed(false)
+      })
+      .catch(() => setFailed(true))
+  }, [])
+  useEffect(load, [load])
+
+  const num = (value: string) => (/^\d{1,7}$/.test(value.trim()) ? Number(value.trim()) : null)
+  const price = num(draft.price)
+  const days = num(draft.days)
+  const shops = num(draft.shops)
+  const valid =
+    draft.name.trim().length > 0 &&
+    draft.name.trim().length <= 60 &&
+    price !== null && price >= 1 && price <= 1_000_000 &&
+    days !== null && days >= 1 && days <= 366 &&
+    shops !== null && shops >= 1 && shops <= 1000
+
+  const save = async () => {
+    if (!valid || price === null || days === null || shops === null || saving) return
+    setSaving(true)
+    try {
+      await saveCustomPlan({ id: draft.id, name: draft.name.trim(), price_kes: price, days, shops, active: draft.active })
+      setDraft(emptyCustomDraft())
+      toast(t('admin.customSaved'))
+      setRows(await loadCustomPlans())
+    } catch {
+      toast(t('admin.saveFailed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2 className="card-title">{t('admin.customPlans')}</h2>
+      <p className="card-note">{t('admin.customPlansNote')}</p>
+      {failed && <p className="warn-note" role="alert">{t('platform.failed')}</p>}
+      {rows === null && !failed && <p className="plan-loading"><span className="spinner" aria-hidden /> {t('admin.loading')}</p>}
+      {rows?.map((plan) => (
+        <div key={plan.id} className="worker-card">
+          <div className="worker-head">
+            <span className="list-main">
+              <span className="list-title">{plan.name}</span>
+              <span className="list-sub">{formatKes(plan.price_kes)} · {t('admin.days', { n: plan.days })} · {t('plan.shopsN', { n: plan.shops })}</span>
+              {!plan.active && <span className="tag">{t('admin.customInactive')}</span>}
+            </span>
+            <div className="btn-trio">
+              <button type="button" className="btn btn-quiet btn-small" onClick={() => setDraft({ id: plan.id, name: plan.name, price: String(plan.price_kes), days: String(plan.days), shops: String(plan.shops), active: plan.active })}>
+                {t('entry.editBtn')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet btn-small"
+                disabled={saving}
+                onClick={async () => {
+                  try {
+                    await saveCustomPlan({ ...plan, active: !plan.active })
+                    setRows(await loadCustomPlans())
+                    toast(t(plan.active ? 'admin.customDisabled' : 'admin.customEnabled'))
+                  } catch {
+                    toast(t('admin.saveFailed'))
+                  }
+                }}
+              >
+                {t(plan.active ? 'admin.customDisable' : 'admin.customEnable')}
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+      <div className="price-pair">
+        <label className="field">
+          <span>{t('admin.customName')}</span>
+          <input value={draft.name} maxLength={60} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>{t('admin.customPrice')}</span>
+          <input inputMode="numeric" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>{t('admin.customDuration')}</span>
+          <input inputMode="numeric" value={draft.days} onChange={(e) => setDraft({ ...draft, days: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>{t('admin.customShops')}</span>
+          <input inputMode="numeric" value={draft.shops} onChange={(e) => setDraft({ ...draft, shops: e.target.value })} />
+        </label>
+      </div>
+      {draft.id && (
+        <label className="row">
+          <input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} />
+          {t('admin.customActive')}
+        </label>
+      )}
+      {!valid && <p className="field-error">{t('admin.customBad')}</p>}
+      <button type="button" className="btn btn-primary" disabled={!valid || saving} onClick={() => void save()}>
+        {t(draft.id ? 'common.save' : 'admin.customCreate')}
+      </button>
+      {draft.id && <button type="button" className="btn btn-quiet" onClick={() => setDraft(emptyCustomDraft())}>{t('common.cancel')}</button>}
+    </section>
   )
 }
