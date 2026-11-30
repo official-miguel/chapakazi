@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Package, Plus } from 'lucide-react'
+import { Package, PackagePlus, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { EmptyState } from '../components/EmptyState'
 import { ItemDetail } from '../components/ItemDetail'
 import { ItemForm } from '../components/ItemForm'
+import { StockEntrySheet } from '../components/StockEntrySheet'
 import { db } from '../db'
 import { useI18n } from '../i18n'
 import { formatKsh } from '../money'
@@ -20,6 +21,7 @@ export function StockScreen() {
   const { t } = useI18n()
   const { dir, shops } = useSession()
   const [adding, setAdding] = useState(false)
+  const [receiving, setReceiving] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
 
   const shopIds = shops.map((s) => s.id)
@@ -73,11 +75,15 @@ export function StockScreen() {
           </div>
         ))}
 
-      <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+      <button type="button" className="btn btn-primary" onClick={() => setReceiving(true)}>
+        <PackagePlus size={22} aria-hidden /> {t('stock.fromPhoto')}
+      </button>
+      <button type="button" className="btn btn-quiet" onClick={() => setAdding(true)}>
         <Plus size={22} aria-hidden /> {t('stock.add')}
       </button>
 
       {adding && <ItemForm onClose={() => setAdding(false)} />}
+      {receiving && <StockEntrySheet onClose={() => setReceiving(false)} />}
       {openId && <ItemDetail itemId={openId} onClose={() => setOpenId(null)} />}
     </>
   )

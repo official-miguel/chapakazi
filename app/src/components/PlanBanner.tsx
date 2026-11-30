@@ -59,7 +59,8 @@ export function PlanBanner() {
   }
 
   if (free.applies && !free.reached) {
-    const text = t('free.banner', { n: free.left, total: FREE_ENTRY_LIMIT })
+    // A worker cannot create the account, so they are told who can.
+    const text = t(isAdmin ? 'free.banner' : 'free.bannerWorker', { n: free.left, total: FREE_ENTRY_LIMIT })
     return isAdmin ? (
       <Link to="/more" className="plan-banner plan-banner-free">
         <UserPlus size={20} aria-hidden />

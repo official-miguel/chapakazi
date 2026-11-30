@@ -33,11 +33,12 @@ export function ItemDetail({ itemId, onClose }: { itemId: string; onClose: () =>
     const moves = (await db.stockMoves.where('itemId').equals(itemId).toArray())
       .sort((a, b) => b.at - a.at)
       .slice(0, RECENT_MOVES)
-    return { item, cost, moves }
+    const photo = await db.itemPhotos.get(itemId)
+    return { item, cost, moves, thumb: photo?.thumb || undefined }
   }, [itemId, isAdmin])
 
   if (!found?.item || !person) return null
-  const { item, cost, moves } = found
+  const { item, cost, moves, thumb } = found
   const unit = unitName(t, item.unit)
   const state = stockState(item)
 
@@ -121,6 +122,7 @@ export function ItemDetail({ itemId, onClose }: { itemId: string; onClose: () =>
 
   return (
     <Sheet title={item.name} onClose={onClose}>
+      {thumb && <img className="photo-preview" src={thumb} alt="" />}
       {item.tracked ? (
         <p className={`detail-amount ${state === 'out' ? 'money-out' : state === 'low' ? 'ink-amber' : ''}`}>
           {formatQty(item.qty)} <span className="detail-unit">{unit}</span>
@@ -171,6 +173,7 @@ export function ItemDetail({ itemId, onClose }: { itemId: string; onClose: () =>
                   <span className="history-who">{t(`move.${m.reason}`)}</span>
                   <span className="history-when">
                     {dir.people.find((p) => p.id === m.byPersonId)?.name ?? '?'} · {dateTime(m.at)}
+                    {m.source === 'image' ? ` · ${t('source.image')}` : m.source === 'voice' ? ` · ${t('source.voice')}` : ''}
                   </span>
                 </span>
                 <span className={m.qty > 0 ? 'row-amount money-in' : 'row-amount money-out'}>

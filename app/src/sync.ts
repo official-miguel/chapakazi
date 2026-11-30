@@ -54,6 +54,7 @@ const specs: Spec[] = [
   },
   { local: table(db.items), remote: 'ck_items', appendOnly: false, time: updatedAt, columns: shop },
   { local: table(db.itemCosts), remote: 'ck_item_costs', appendOnly: false, time: updatedAt, columns: shop },
+  { local: table(db.itemPhotos), remote: 'ck_item_photos', appendOnly: false, time: updatedAt, columns: shop },
   { local: table(db.customers), remote: 'ck_customers', appendOnly: false, time: updatedAt, columns: shop },
   { local: table(db.voiceAliases), remote: 'ck_voice_aliases', appendOnly: false, time: updatedAt, columns: shop },
   { local: table(db.suppliers), remote: 'ck_suppliers', appendOnly: false, time: updatedAt, columns: shop },
@@ -64,6 +65,14 @@ const specs: Spec[] = [
   { local: table(db.entryVersions), remote: 'ck_entry_versions', appendOnly: true, time: (r) => num(r.changedAt), columns: shop },
   { local: table(db.stockMoves), remote: 'ck_stock_moves', appendOnly: true, time: (r) => num(r.at), columns: shop },
   { local: table(db.cashCounts), remote: 'ck_cash_counts', appendOnly: true, time: (r) => num(r.at), columns: shop },
+  {
+    local: table(db.priceChanges),
+    remote: 'ck_price_changes',
+    appendOnly: true,
+    time: (r) => num(r.at),
+    // The server keeps buying-price history owner-only, so it needs to see which kind this is.
+    columns: (r) => ({ business_id: r.businessId, kind: r.kind }),
+  },
   { local: table(db.lineCosts), remote: 'ck_line_costs', appendOnly: true, time: () => 0, columns: shop },
   { local: table(db.alerts), remote: 'ck_alerts', appendOnly: true, time: (r) => num(r.seenAt) || num(r.at), columns: shop },
 ]

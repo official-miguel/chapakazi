@@ -1,10 +1,13 @@
 import { Banknote, ChartColumn, CreditCard, ChevronRight, FileText, Inbox, Lock, LogOut, ShieldCheck, Smartphone, Store, Truck, UserPlus } from 'lucide-react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { AccountFailure, signOutAccount } from '../account'
 import type { AccountError } from '../account'
 import { BackupCard } from '../components/BackupCard'
+import { db } from '../db'
+import { StockSettingsCard } from '../components/StockSettingsCard'
 import { useSyncState } from '../sync'
 import { useI18n } from '../i18n'
 import type { Lang, WordKey } from '../i18n'
@@ -12,11 +15,12 @@ import { usePlatformAdmin } from '../platform'
 import { useSession } from '../session'
 import { useOnline } from '../useOnline'
 
-type MenuLink = { to: string; label: WordKey; icon: LucideIcon; owner?: boolean; superAdmin?: boolean }
+type MenuLink = { to: string; label: WordKey; icon: LucideIcon; owner?: boolean; superAdmin?: boolean; needsMpesa?: boolean }
 
 // Everything the More menu can open. Owner-only pages are hidden from workers.
 const menu: MenuLink[] = [
-  { to: '/inbox', label: 'inbox.title', icon: Inbox },
+  // Only once the shop's M-Pesa is connected (or a payment arrived); before that it is always empty.
+  { to: '/inbox', label: 'inbox.title', icon: Inbox, needsMpesa: true },
   { to: '/cash-count', label: 'cash.title', icon: Banknote },
   { to: '/plan', label: 'plan.title', icon: CreditCard, owner: true },
   { to: '/analysis', label: 'analysis.title', icon: ChartColumn, owner: true },
@@ -35,7 +39,15 @@ const languages: { code: Lang; name: string }[] = [
 
 export function MoreScreen() {
   const { t, lang, setLang } = useI18n()
-  const { isAdmin, lock } = useSession()
+  const { isAdmin, lock, business, shops } = useSession()
+  const shopIds = shops.map((s) => s.id)
+  const hasMpesa = useLiveQuery(
+    async () =>
+      shopIds.length > 0 &&
+      ((await db.mpesaPayments.where('businessId').anyOf(shopIds).count()) > 0 ||
+        (await db.mpesaLinks.where('businessId').anyOf(shopIds).toArray()).some((l) => l.status === 'active')),
+    [shopIds.join()],
+  )
   const online = useOnline()
   const platformAdmin = usePlatformAdmin()
   const sync = useSyncState()
@@ -43,7 +55,7 @@ export function MoreScreen() {
   const [signOutError, setSignOutError] = useState<AccountError | null>(null)
 
   const links = menu
-    .filter((m) => (!m.owner || isAdmin) && (!m.superAdmin || platformAdmin))
+    .filter((m) => (!m.owner || isAdmin) && (!m.superAdmin || platformAdmin) && (!m.needsMpesa || hasMpesa))
     .map((m) => ({ ...m, label: t(m.label) }))
     .sort((a, b) => a.label.localeCompare(b.label, lang === 'sw' ? 'sw' : 'en', { sensitivity: 'base' }))
 
@@ -65,6 +77,9 @@ export function MoreScreen() {
       </div>
 
       <BackupCard />
+
+      {/* Per-shop settings, so only when one shop (not "All businesses") is open. */}
+      {isAdmin && business && <StockSettingsCard key={business.id} shop={business} />}
 
       <section className="card">
         <h2 className="card-title">{t('more.language')}</h2>

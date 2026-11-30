@@ -24,6 +24,10 @@ export interface Business {
   name: string
   type: BusinessType
   ownerId: string
+  /** Added on top of the buying price to suggest a selling price. Default 25. */
+  marginPct?: number
+  /** Keep small item photos taken when adding stock. Default true. Turning it off removes them. */
+  keepPhotos?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -95,8 +99,42 @@ export interface Item {
   /** Stock left. Always equals the sum of this item's StockMove rows. */
   qty: number
   archived?: boolean
+  /** Optional details that help search find the item (typed by hand, scanned, or guessed from a photo). */
+  barcode?: string
+  sku?: string
+  brand?: string
+  category?: string
   createdAt: number
   updatedAt: number
+}
+
+/** A small photo of an item (about 200 px, ~15 KB JPEG), shown in search results. One per item. */
+export interface ItemPhoto {
+  /** Same as the item's id. */
+  id: string
+  businessId: string
+  /** A data: URL of the thumbnail. The full-size photo is never kept. */
+  thumb: string
+  updatedAt: number
+}
+
+/** Where a stock or price change came from. */
+export type ChangeSource = 'manual' | 'image' | 'voice'
+
+/**
+ * One change of an item's price, kept forever so a seller can see what it used to be.
+ * 'sell' is the selling price; 'buy' is the buying price and, like ItemCost, is the owner's only.
+ */
+export interface PriceChange {
+  id: string
+  businessId: string
+  itemId: string
+  kind: 'sell' | 'buy'
+  fromCents?: number
+  toCents?: number
+  source: ChangeSource
+  byPersonId: string
+  at: number
 }
 
 /** Buying price, kept apart from Item so it never has to be sent to a worker's phone. */
@@ -131,6 +169,11 @@ export interface StockMove {
   entryId?: string
   byPersonId: string
   at: number
+  /** How the change was entered. Moves saved before this field existed have none (= manual). */
+  source?: ChangeSource
+  /** Stock on this phone just before and just after the change, for the audit trail. */
+  before?: number
+  after?: number
 }
 
 /** One transaction, as it stands now. Its full past is in EntryVersion. */
@@ -306,6 +349,8 @@ export const db = new Dexie('chapa-kazi') as Dexie & {
   mpesaLinks: EntityTable<Synced<MpesaLink>, 'id'>
   mpesaPayments: EntityTable<Synced<MpesaPayment>, 'id'>
   supplierMoves: EntityTable<Synced<SupplierMove>, 'id'>
+  itemPhotos: EntityTable<Synced<ItemPhoto>, 'id'>
+  priceChanges: EntityTable<Synced<PriceChange>, 'id'>
 }
 
 db.version(1).stores({
@@ -393,6 +438,11 @@ db.version(9).stores({
 
 db.version(10).stores({
   mpesaPayments: 'id, businessId, dirty',
+})
+
+db.version(11).stores({
+  itemPhotos: 'id, businessId, dirty',
+  priceChanges: 'id, itemId, businessId, dirty',
 })
 
 /** A database transaction that is applying records from the server, not a change made on this phone. */

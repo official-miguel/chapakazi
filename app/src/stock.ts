@@ -1,5 +1,5 @@
 import { db, newId } from './db'
-import type { EntryLine, Item, MoveReason } from './db'
+import type { ChangeSource, EntryLine, Item, MoveReason } from './db'
 
 // Items and stock. Rule: stock only ever changes by adding a StockMove, so every
 // number can be explained. `item.qty` is kept equal to the sum of the item's moves.
@@ -35,6 +35,10 @@ export type ItemInput = {
   lowAt?: number
   tracked: boolean
   supplierId?: string
+  barcode?: string
+  sku?: string
+  brand?: string
+  category?: string
 }
 
 /** Adds one stock movement and keeps the item's running total in step. Call inside a transaction. */
@@ -45,10 +49,25 @@ async function addMove(
   byPersonId: string,
   at: number,
   entryId?: string,
+  source: ChangeSource = 'manual',
 ): Promise<void> {
   const change = round3(qty)
   if (change === 0) return
-  await db.stockMoves.add({ id: newId(), itemId: item.id, businessId: item.businessId, qty: change, reason, entryId, byPersonId, at })
+  // Old and new stock are written into the move itself, so the audit trail reads on its own.
+  const before = (await db.items.get(item.id))?.qty ?? 0
+  await db.stockMoves.add({
+    id: newId(),
+    itemId: item.id,
+    businessId: item.businessId,
+    qty: change,
+    reason,
+    entryId,
+    byPersonId,
+    at,
+    source,
+    before,
+    after: round3(before + change),
+  })
   await db.items
     .where('id')
     .equals(item.id)
@@ -64,29 +83,84 @@ export async function addItem(
   openingQty: number,
   costCents: number | undefined,
   byPersonId: string,
+  source: ChangeSource = 'manual',
 ): Promise<string> {
   const now = Date.now()
   const id = newId()
-  await db.transaction('rw', db.items, db.itemCosts, db.stockMoves, async () => {
+  await db.transaction('rw', [db.items, db.itemCosts, db.stockMoves, db.priceChanges], async () => {
     await db.items.add({ ...input, name: input.name.trim(), id, businessId, qty: 0, createdAt: now, updatedAt: now })
     if (costCents !== undefined) await db.itemCosts.put({ id, businessId, costCents, updatedAt: now })
-    if (input.tracked) await addMove({ id, businessId }, openingQty, 'opening', byPersonId, now)
+    await notePrice({ id, businessId }, 'sell', undefined, input.priceCents, source, byPersonId, now)
+    await notePrice({ id, businessId }, 'buy', undefined, costCents, source, byPersonId, now)
+    if (input.tracked) await addMove({ id, businessId }, openingQty, 'opening', byPersonId, now, undefined, source)
   })
   return id
+}
+
+/** Adds a price-history record when a price really changed. Call inside a transaction with priceChanges. */
+async function notePrice(
+  item: Pick<Item, 'id' | 'businessId'>,
+  kind: 'sell' | 'buy',
+  fromCents: number | undefined,
+  toCents: number | undefined,
+  source: ChangeSource,
+  byPersonId: string,
+  at: number,
+): Promise<void> {
+  if (fromCents === toCents) return
+  await db.priceChanges.add({ id: newId(), businessId: item.businessId, itemId: item.id, kind, fromCents, toCents, source, byPersonId, at })
 }
 
 /**
  * Changes an item's details. `cost` is only passed by the owner:
  * a number sets the buying price, null clears it, and leaving it out keeps it untouched.
  */
-export async function updateItem(itemId: string, input: ItemInput, cost?: number | null): Promise<void> {
+export async function updateItem(
+  itemId: string,
+  input: ItemInput,
+  cost?: number | null,
+  byPersonId = '',
+  source: ChangeSource = 'manual',
+): Promise<void> {
   const now = Date.now()
-  await db.transaction('rw', db.items, db.itemCosts, async () => {
+  await db.transaction('rw', [db.items, db.itemCosts, db.priceChanges], async () => {
     const item = await db.items.get(itemId)
     if (!item) return
     await db.items.put({ ...item, ...input, name: input.name.trim(), updatedAt: now })
+    await notePrice(item, 'sell', item.priceCents, input.priceCents, source, byPersonId, now)
+    if (cost === undefined) return
+    const before = (await db.itemCosts.get(itemId))?.costCents
     if (cost === null) await db.itemCosts.delete(itemId)
-    else if (cost !== undefined) await db.itemCosts.put({ id: itemId, businessId: item.businessId, costCents: cost, updatedAt: now })
+    else await db.itemCosts.put({ id: itemId, businessId: item.businessId, costCents: cost, updatedAt: now })
+    await notePrice(item, 'buy', before, cost ?? undefined, source, byPersonId, now)
+  })
+}
+
+/**
+ * Sets an item's selling and/or buying price, keeping the price history.
+ * Leave a price out to keep it. Only the owner's screens pass `costCents`.
+ */
+export async function setPrices(
+  itemId: string,
+  prices: { priceCents?: number; costCents?: number },
+  byPersonId: string,
+  source: ChangeSource,
+): Promise<void> {
+  const now = Date.now()
+  await db.transaction('rw', [db.items, db.itemCosts, db.priceChanges], async () => {
+    const item = await db.items.get(itemId)
+    if (!item) return
+    if (prices.priceCents !== undefined && prices.priceCents !== item.priceCents) {
+      await notePrice(item, 'sell', item.priceCents, prices.priceCents, source, byPersonId, now)
+      await db.items.update(itemId, { priceCents: prices.priceCents, updatedAt: now })
+    }
+    if (prices.costCents !== undefined) {
+      const before = (await db.itemCosts.get(itemId))?.costCents
+      if (before !== prices.costCents) {
+        await notePrice(item, 'buy', before, prices.costCents, source, byPersonId, now)
+        await db.itemCosts.put({ id: itemId, businessId: item.businessId, costCents: prices.costCents, updatedAt: now })
+      }
+    }
   })
 }
 
@@ -104,13 +178,14 @@ export async function changeStock(
   kind: 'restock' | 'damage' | 'count',
   amount: number,
   byPersonId: string,
+  source: ChangeSource = 'manual',
 ): Promise<void> {
   const now = Date.now()
   await db.transaction('rw', db.items, db.stockMoves, async () => {
     const item = await db.items.get(itemId)
     if (!item || !item.tracked) return
     const qty = kind === 'restock' ? amount : kind === 'damage' ? -amount : amount - item.qty
-    await addMove(item, qty, kind, byPersonId, now)
+    await addMove(item, qty, kind, byPersonId, now, undefined, source)
   })
 }
 

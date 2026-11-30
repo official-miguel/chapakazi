@@ -9,7 +9,7 @@
 //                         anything else = paid after about 6 seconds.
 import type { PayStatus, PlanApi, PlanStatus, Quote } from './api'
 import { GRACE_MS } from './gate'
-import { periodTotal, planName, savingVsDaily, type Period, type PriceRow } from './pricing'
+import { periodTotal, planName, savingVsDaily, type CustomPlan, type Period, type PriceRow } from './pricing'
 
 const STATE_KEY = 'ck.planDemo.state'
 const DAY = 86_400_000
@@ -38,6 +38,9 @@ const prices: PriceRow[] = [
   { period: 'weekly', days: 7, base_kes: 299, addon_kes: 179 },
   { period: 'monthly', days: 30, base_kes: 1199, addon_kes: 699 },
 ]
+const customPlans: CustomPlan[] = [
+  { id: 'custom-demo-1', name: 'Market Starter', price_kes: 799, days: 30, shops: 1, active: true },
+]
 
 interface State {
   shops: number
@@ -51,6 +54,8 @@ interface State {
   grace?: Record<string, number>
   /** The plan chosen during the trial. */
   chosen?: { period: Period; shops: number; at: number }
+  chosenCustomPlan?: { id: string; name: string }
+  customPlanName?: string
 }
 interface Payment {
   id: string
@@ -97,6 +102,28 @@ function quote(period: Period | null, shops: number): Quote {
   }
 }
 
+function quoteCustom(customPlanId: string): Quote {
+  const s = load()
+  const plan = customPlans.find((p) => p.id === customPlanId && p.active)
+  if (!plan) return { ok: false, error: 'bad_custom_plan', kind: 'renew', period: null, shops: 1, plan: 'starter', renewal: 0, extra_now: 0, total: 0, saving_vs_daily: 0, new_expires_at: '' }
+  const end = Math.max(Date.now(), s.expiresAt) + plan.days * DAY
+  return {
+    ok: true,
+    kind: 'renew',
+    period: null,
+    custom_plan_id: plan.id,
+    custom_plan_name: plan.name,
+    days: plan.days,
+    shops: plan.shops,
+    plan: planName(plan.shops),
+    renewal: plan.price_kes,
+    extra_now: 0,
+    total: plan.price_kes,
+    saving_vs_daily: 0,
+    new_expires_at: iso(end),
+  }
+}
+
 /** The period paid for most often; on a tie, the one paid for most recently. */
 function usual(paid: Period[]): Period | null {
   let best: Period | null = null
@@ -115,6 +142,10 @@ export const demoApi: PlanApi = {
   async prices() {
     await wait(300)
     return prices
+  },
+  async customPlans() {
+    await wait(250)
+    return customPlans.filter((p) => p.active).map((p) => ({ ...p }))
   },
   async status(): Promise<PlanStatus> {
     await wait(300)
@@ -135,12 +166,26 @@ export const demoApi: PlanApi = {
       chosen_period: s.chosen?.period ?? null,
       chosen_shops: s.chosen?.shops ?? null,
       chosen_at: s.chosen ? iso(s.chosen.at) : null,
+      chosen_custom_plan_id: s.chosenCustomPlan?.id ?? null,
+      chosen_custom_plan_name: s.chosenCustomPlan?.name ?? null,
+      custom_plan_name: s.customPlanName ?? null,
     }
   },
   async choose(period, shops) {
     await wait(250)
     const s = load()
     s.chosen = { period, shops, at: Date.now() }
+    s.chosenCustomPlan = undefined
+    save(s)
+    return { ok: true }
+  },
+  async chooseCustom(customPlanId) {
+    await wait(250)
+    const plan = customPlans.find((p) => p.id === customPlanId && p.active)
+    if (!plan) return { ok: false, error: 'bad_custom_plan' }
+    const s = load()
+    s.chosen = undefined
+    s.chosenCustomPlan = { id: plan.id, name: plan.name }
     save(s)
     return { ok: true }
   },
@@ -153,13 +198,13 @@ export const demoApi: PlanApi = {
     save(s)
     return { ok: true, grace_until: iso(s.grace[key] + GRACE_MS) }
   },
-  async quote(period, shops) {
+  async quote(period, shops, customPlanId) {
     await wait(250)
-    return quote(period, shops)
+    return customPlanId ? quoteCustom(customPlanId) : quote(period, shops)
   },
-  async start(period, shops, phone) {
+  async start(period, shops, phone, customPlanId) {
     await wait(800)
-    const q = quote(period, shops)
+    const q = customPlanId ? quoteCustom(customPlanId) : quote(period, shops)
     const id = crypto.randomUUID()
     payments.set(id, { id, at: Date.now(), phone, quote: q })
     return { payment_id: id, amount: q.total }
@@ -179,6 +224,8 @@ export const demoApi: PlanApi = {
           s.expiresAt = new Date(p.quote.new_expires_at).getTime()
           s.period = p.quote.period
           s.inTrial = false
+          s.customPlanName = p.quote.custom_plan_name ?? undefined
+          s.chosenCustomPlan = undefined
           if (p.quote.period) s.paid = [...(s.paid ?? []), p.quote.period]
           s.lastShops = p.quote.shops
         }

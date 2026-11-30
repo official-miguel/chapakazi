@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { db } from '../db'
 import type { MpesaLink } from '../db'
 import { useI18n } from '../i18n'
@@ -95,7 +96,15 @@ export function MpesaScreen() {
       <p className="card-note report-intro">{t('mpesa.intro')}</p>
 
       {/* The request travels through backup, so it cannot reach us from a phone with no account. */}
-      {!sync.signedIn && <p className="warn-note">{t('mpesa.needAccount')}</p>}
+      {/* Without an account the form could not be sent, so it is not shown: just the way forward. */}
+      {!sync.signedIn && (
+        <>
+          <p className="warn-note">{t('mpesa.needAccount')}</p>
+          <Link to="/more" className="btn btn-primary">
+            {t('plan.toAccount')}
+          </Link>
+        </>
+      )}
 
       {link && !editing && (
         <section className="card">
@@ -123,7 +132,7 @@ export function MpesaScreen() {
         </section>
       )}
 
-      {showForm && (
+      {showForm && sync.signedIn && (
         <form className="card" onSubmit={send} onChange={() => setBad(false)}>
           <div className="field">
             <span>{t('mpesa.kind')}</span>

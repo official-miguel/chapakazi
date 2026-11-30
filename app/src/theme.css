@@ -337,6 +337,8 @@ a:focus-visible {
 }
 
 .toast {
+  /* Taps go straight through to the button underneath: a message must never block the screen. */
+  pointer-events: none;
   position: fixed;
   left: 50%;
   bottom: calc(var(--bar-h) + var(--safe-bottom) + 104px);
@@ -2427,4 +2429,338 @@ a.btn {
   background: #ecfdf3;
   color: var(--green-ink);
   font-weight: 500;
+}
+
+/* ---- Smart search and stock entry ------------------------------------------------------- */
+/* The top bar and the search bar stay together at the top while the page scrolls. */
+.top-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--bg);
+}
+
+.top-sticky .topbar {
+  position: static;
+  padding-bottom: 8px;
+}
+
+.search {
+  position: relative;
+  padding: 0 16px 10px;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 0 6px 0 14px;
+  border: 2px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+}
+
+.search-bar:focus-within {
+  border-color: var(--green);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 17px;
+  outline: none;
+}
+
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--text-dim);
+}
+
+.search-icon-on {
+  background: var(--green);
+  color: #000;
+}
+
+
+.search-note {
+  margin: 6px 4px 0;
+  color: var(--red);
+  font-size: 14px;
+}
+
+.search-pop {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: calc(100% - 6px);
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.12);
+}
+
+.search-head {
+  margin: 4px 8px 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.search-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.search-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border-radius: 14px;
+}
+
+.search-row-on {
+  background: var(--surface);
+}
+
+.search-row-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  text-align: left;
+}
+
+.thumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+}
+
+.btn-sell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--green);
+  color: #000;
+  font-weight: 600;
+}
+
+.search-empty {
+  margin: 8px;
+  color: var(--text-dim);
+}
+
+.search-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: var(--green-ink);
+  font-weight: 600;
+  text-align: left;
+}
+
+/* Grey placeholder bars shown while something loads. */
+.skeleton-row {
+  height: 56px;
+  margin: 6px 0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2) 50%, var(--surface) 100%);
+  background-size: 200% 100%;
+  animation: skeleton 1.2s ease-in-out infinite;
+}
+
+@keyframes skeleton {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row {
+    animation: none;
+  }
+}
+
+.photo-preview {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  margin: 0 auto 12px;
+  border-radius: 14px;
+}
+
+.photo-product {
+  margin: 12px 0 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.photo-seen {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.field-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 12px;
+  color: var(--amber);
+  font-size: 14px;
+}
+
+.link-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+  color: var(--green-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.say-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.say-field {
+  flex: 1;
+}
+
+.say-row .icon-btn {
+  width: 58px;
+  height: 58px;
+  margin: 0 0 16px;
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.line-card {
+  margin-top: 12px;
+}
+
+.line-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.price-help {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.price-help p {
+  margin: 2px 0;
+}
+
+.price-help ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.price-help summary {
+  min-height: 36px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.price-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.estimate {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--amber);
+  border-radius: 12px;
+  color: var(--text);
+}
+
+.estimate p {
+  color: var(--amber);
+}
+
+.estimate a {
+  display: block;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.setting-hint {
+  display: block;
+  margin: -8px 0 12px;
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+/* The small heading over item suggestions: "Often sold", "In stock", "Paid for before". */
+.picker-head {
+  margin: 6px 8px 2px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 600;
 }

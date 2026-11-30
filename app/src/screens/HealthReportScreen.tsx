@@ -21,6 +21,8 @@ const percent = (share: number) => `${Math.round(share * 100)}%`
 /** Owner only: a one-page picture of the business to share with a bank, Sacco or lender. */
 export function HealthReportScreen() {
   const { t, lang } = useI18n()
+  /** "1 day", "12 days", "siku 12". */
+  const daysText = (n: number) => (lang === 'sw' ? `siku ${n}` : n === 1 ? '1 day' : `${n} days`)
   const { dir, person, shops } = useSession()
   const [pickedShop, setShopId] = useState(shops[0]?.id ?? '')
   // The list of shops can arrive after the screen opens: never stay on "no shop".
@@ -42,7 +44,7 @@ export function HealthReportScreen() {
     if (!report) return
     const text = [
       `${shop.name}: ${t('health.title')}`,
-      t('health.period', { from: date(report.from), to: date(report.to), days: report.daysOfRecords }),
+      t('health.period', { from: date(report.from), to: date(report.to), days: daysText(report.daysOfRecords) }),
       `${t(salesLabel)}: ${formatKsh(report.avgMonthlySalesCents)}`,
       `${t(expensesLabel)}: ${formatKsh(report.avgMonthlyExpensesCents)}`,
       `${t('health.steadiness')}: ${t(steadyWords[report.steadiness])}`,
@@ -79,14 +81,14 @@ export function HealthReportScreen() {
             <p>
               {[t(bizTypeLabel(shop.type)), person.name, person.phone].filter(Boolean).join(' · ')}
             </p>
-            <p>{t('health.period', { from: date(report.from), to: date(report.to), days: report.daysOfRecords })}</p>
+            <p>{t('health.period', { from: date(report.from), to: date(report.to), days: daysText(report.daysOfRecords) })}</p>
           </header>
 
           {report.entries === 0 ? (
             <p className="report-empty">{t('health.empty')}</p>
           ) : (
             <>
-              {report.daysOfRecords < 30 && <p className="warn-note">{t('health.short', { days: report.daysOfRecords })}</p>}
+              {report.daysOfRecords < 30 && <p className="warn-note">{t('health.short', { days: daysText(report.daysOfRecords) })}</p>}
 
               <section className="report-figures">
                 <div>
